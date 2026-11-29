@@ -286,3 +286,165 @@ def TeamPool(ZipPath, OrderPath, OutputDir, FrameSize=(240, 352), MinPixels=200)
     print(f"{OutputDir.name}: {len(Table)} crops of {len(Images)} timed cows, "
           f"{sum(S['CowId'] is not None for S in Stamps)} with a farm ID")
     return Table
+
+
+# ---------------------------------------------------------------- cows standing in the stalls nearest the camera
+
+def BoxCrops(VideoPath, Report, Session, Boxes, OutputDir, OffsetMinutes, AfterAttach=(1.0, 2.0, 3.0, 4.0),
+             SegModel="sam2.1_s.pt", NativeFps=None, MinArea=800, Redo=False) -> pd.DataFrame:
+    """While each turn stands (``AfterAttach`` minutes after its attach time),
+    SAM cuts out the cow inside each of ``Boxes`` ({name: (side "A"/"B",
+    (x1, y1, x2, y2))} in the video's pixels: the stalls nearest the camera).
+    ``OffsetMinutes``: the clock time the video starts (Clock.json). One
+    "track" per turn and box (``TrackId`` = turn number * 100 + box number);
+    ``Boxes.csv`` says which turn, side and box each track is. Writes Crops/,
+    Crops.csv, Tracks.csv, Boxes.csv, FirstFrame.jpg, Run.json."""
+    from PIL import Image
+    from ultralytics import SAM
+
+    OutputDir = Path(OutputDir)
+    (OutputDir / "Crops").mkdir(parents=True, exist_ok=True)
+    Settings = {"Video": Path(VideoPath).name, "Session": int(Session), "AfterAttach": list(AfterAttach),
+                "Boxes": {K: [S, list(map(int, B))] for K, (S, B) in Boxes.items()}, "Offset": float(OffsetMinutes)}
+    RunPath = OutputDir / "Run.json"
+    if RunPath.exists() and not Redo and json.loads(RunPath.read_text()).get("Settings") == Settings:
+        print(f"{OutputDir.name}: already done; Redo=True to redo")
+        return pd.read_csv(OutputDir / "Crops.csv")
+    Turns = (Report[Report.Session == Session].groupby("Turn")
+             .agg(Side=("Side", "first"), Minute=("TurnMinute", "first")).sort_values("Minute").reset_index())
+    Want, Meta = {}, []
+    for N, Turn in enumerate(Turns.itertuples(), 1):
+        for B, (Name, (Side, Box)) in enumerate(Boxes.items(), 1):
+            if Side != Turn.Side:
+                continue
+            TrackId = N * 100 + B
+            Meta.append({"TrackId": TrackId, "Turn": Turn.Turn, "Side": Side, "Box": Name, "TurnMinute": Turn.Minute})
+            for A in AfterAttach:
+                T = round((Turn.Minute + A - OffsetMinutes) * 60, 1)
+                if T >= 0:
+                    Want.setdefault(T, []).append((TrackId, Box))
+    if not Want:
+        raise ValueError("No turn of this milking falls in this video (check Session and the video's clock)")
+    Frames = _Frames(LocalCopy(VideoPath), list(Want), NativeFps)
+    Sam = SAM(SegModel)
+    Crops, First = [], None
+    for T in sorted(Want):
+        Frame = Frames.get(T)
+        if Frame is None:
+            continue
+        First = Frame if First is None else First
+        Pil = Image.fromarray(cv2.cvtColor(Frame, cv2.COLOR_BGR2RGB))
+        for TrackId, Box in Want[T]:
+            Result = Sam(Frame, bboxes=[list(map(int, Box))], verbose=False)[0]
+            if Result.masks is None or not len(Result.masks.data):
+                continue
+            Mask = Result.masks.data.cpu().numpy().astype(bool)[0]
+            if Mask.shape != Frame.shape[:2]:
+                Mask = cv2.resize(Mask.astype(np.uint8), Frame.shape[1::-1], interpolation=cv2.INTER_NEAREST) > 0
+            if Mask.sum() < MinArea:
+                continue
+            Crop, CropMask = CanonicalCrop(Pil, Mask, ReturnMask=True, MinPixels=MinArea)
+            if Crop is None:
+                continue
+            Ys, Xs = np.nonzero(Mask)
+            BoxOut = [float(Xs.min()), float(Ys.min()), float(Xs.max()), float(Ys.max())]
+            CropPath = Path("Crops") / f"Track{TrackId:05d}" / f"T{int(round(T * 10)):07d}.jpg"
+            (OutputDir / CropPath).parent.mkdir(parents=True, exist_ok=True)
+            Crop.save(OutputDir / CropPath, quality=90)
+            Crops.append([TrackId, 0, T + OffsetMinutes * 60, CropPath.as_posix(), *BoxOut, 1.0, int(Mask.sum()), 0.0,
+                          round(Elongation(Mask), 3), round((BoxOut[2] - BoxOut[0]) / max(BoxOut[3] - BoxOut[1], 1), 3),
+                          round(ColouredFraction(Crop, CropMask), 4), round(_FrameSaturation(Frame), 1), False])
+    Table = pd.DataFrame(Crops, columns=CropColumns)
+    Table.to_csv(OutputDir / "Crops.csv", index=False)
+    Table[["Tick", "TimeSeconds", "TrackId", "X1", "Y1", "X2", "Y2", "Confidence"]].to_csv(OutputDir / "Tracks.csv", index=False)
+    pd.DataFrame(Meta).to_csv(OutputDir / "Boxes.csv", index=False)
+    if First is not None:
+        cv2.imwrite(str(OutputDir / "FirstFrame.jpg"), First)
+    RunPath.write_text(json.dumps({"Settings": Settings, "Crops": len(Table), "Tracks": int(Table.TrackId.nunique())}, indent=1))
+    print(f"{OutputDir.name}: {len(Table)} crops of {Table.TrackId.nunique()} turn x box pairs ({len(Turns)} turns)")
+    return Table
+
+
+def BoxCheck(VideoPath, Report, Session, Boxes, OutPath, OffsetMinutes, Turns=4, AfterAttach=2.0, Width=480, NativeFps=None):
+    """One picture per turn (``AfterAttach`` min after attach) with the boxes
+    drawn, to check that each box holds one standing cow."""
+    T = (Report[Report.Session == Session].groupby("Turn").TurnMinute.first().sort_values().head(Turns))
+    Times = [round((M + AfterAttach - OffsetMinutes) * 60, 1) for M in T]
+    Frames = _Frames(LocalCopy(VideoPath), Times, NativeFps)
+    Tiles = []
+    for Name, Time in zip(T.index, Times):
+        F = Frames.get(Time)
+        if F is None:
+            continue
+        F = F.copy()
+        for Key, (Side, (X1, Y1, X2, Y2)) in Boxes.items():
+            cv2.rectangle(F, (int(X1), int(Y1)), (int(X2), int(Y2)), (0, 255, 255) if Side == "A" else (255, 0, 255), 1)
+            cv2.putText(F, Key, (int(X1) + 2, int(Y1) + 10), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 255, 255), 1)
+        F = cv2.resize(F, None, fx=Width / F.shape[1], fy=Width / F.shape[1])
+        cv2.putText(F, Name, (6, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+        Tiles.append(F)
+    if Tiles:
+        cv2.imwrite(str(OutPath), np.hstack(Tiles))
+    return OutPath
+
+
+def CalibrateBoxes(BoxCrops_, BoxBands, BoxMeta, TeamCrops, TeamBands, TeamStamps, Report, Session=1, Side="A",
+                   GapSeconds=120):
+    """Which stall each box is, from the parlor group's crops of the same
+    milking: their k-th cow of a turn walks to stall k. For every turn and
+    box, the team crop of that turn most like the box's cow gives a vote for
+    stall k. Returns per box: the winning stall, its share of the votes and
+    the turns voting, plus the vote table."""
+    from .Identity import Parts3
+
+    def Vec(B):
+        A, R = Parts3(B)
+        V = np.concatenate([A, R], 1)
+        return V / (np.linalg.norm(V, axis=1, keepdims=True) + 1e-8)
+
+    Stamps = TeamStamps.sort_values("TimeSeconds").reset_index(drop=True)
+    Stamps["ListTurn"] = np.r_[0, np.cumsum(np.diff(Stamps.TimeSeconds.to_numpy()) > GapSeconds)] + 1
+    Stamps["Order"] = Stamps.groupby("ListTurn").cumcount() + 1
+    Turns = (Report[(Report.Session == Session) & (Report.Side == Side)].groupby("Turn").TurnMinute.first()
+             .sort_values().index.tolist())
+    TurnOfList = {N + 1: T for N, T in enumerate(Turns)}
+    TV = Vec(TeamBands)
+    Votes = []
+    for Meta in BoxMeta[BoxMeta.Side == Side].itertuples():
+        Sel = BoxCrops_.TrackId.to_numpy() == Meta.TrackId
+        if not Sel.any():
+            continue
+        Q = Vec(BoxBands[Sel]).mean(0)
+        Q /= np.linalg.norm(Q) + 1e-8
+        ListTurn = next((K for K, T in TurnOfList.items() if T == Meta.Turn), None)
+        Same = Stamps[Stamps.ListTurn == ListTurn]
+        Rows = np.flatnonzero(TeamCrops.TrackId.isin(Same.StampId).to_numpy())
+        if not len(Rows):
+            continue
+        Score = TV[Rows] @ Q
+        Best = TeamCrops.TrackId.iloc[Rows[int(np.argmax(Score))]]
+        K = int(Same.Order[Same.StampId == Best].iloc[0])
+        Sorted = np.sort(Score)[::-1]
+        Votes.append({"Box": Meta.Box, "Turn": Meta.Turn, "BestOrder": K, "Score": round(float(Sorted[0]), 3),
+                      "Margin": round(float(Sorted[0] - Sorted[1]), 3) if len(Sorted) > 1 else None})
+    Votes = pd.DataFrame(Votes)
+    if Votes.empty:
+        return pd.DataFrame(columns=["Box", "Stall", "Share", "Turns"]), Votes
+    Base = 0 if Side == "A" else 28
+    Summary = (Votes.groupby("Box").BestOrder.agg(lambda S: S.value_counts().index[0]).rename("Stall").to_frame()
+               .assign(Share=Votes.groupby("Box").BestOrder.agg(lambda S: round(S.value_counts().iloc[0] / len(S), 2)),
+                       Turns=Votes.groupby("Box").size()))
+    Summary["Stall"] = Summary.Stall + Base
+    return Summary.reset_index(), Votes
+
+
+def NameBoxCrops(BoxMeta, Report, Stalls) -> pd.DataFrame:
+    """CowId per box track from the report: the cow in that turn's stall
+    ``Stalls[box]``. Returns BoxMeta with Stall and CowId (None if that
+    stall has no cow in the report)."""
+    Out = BoxMeta.copy()
+    Out["Stall"] = Out.Box.map(Stalls)
+    Cow = Report.set_index(["Turn", "Stall"]).CowId
+    Out["CowId"] = [Cow.get((T, S)) if pd.notna(S) else None for T, S in zip(Out.Turn, Out.Stall)]
+    Out["CowId"] = Out.CowId.astype("Int64")
+    return Out
