@@ -196,11 +196,12 @@ The design notes that `CowN` in the file names is probably the **part number** o
 ### Calving-pen embed pools (`CalvingPoolMatch.ipynb`)
 
 The other direction, with the parlor group's crops only. Method only: no farm IDs and no calving list are used.
-1. **One embed pool per calving cow**: all usable crops of the largest track in every window of the same pen and day (label `Pen2Nov11` etc.), with their DINOv3 fingerprints. The crops and fingerprints of `ReidParlorCalving.ipynb` are reused; nothing is tracked or embedded again.
-2. **Queries**: the parlor group's crops (`Nov17M1CropCowTeamVaca.zip`, one per cow, farm ID from `CleanedNov17MilkingRight.xlsx`). Our own parlor crops are left out.
-3. **Best match**: each parlor crop against every calving cow's pool; score = mean of its 5 most alike crops in that pool (`CropScores`). The calving cow with the highest score is its best match; the margin is how far it is ahead of the second.
+1. **One embed pool per calving cow**: one calving window = one cow (its largest track); windows are never mixed. Cell 2b adds the calving videos the team already cut out (YOLO + SAM, `Step04bCropFull`: Oct 29, Sep 26) with fingerprints only; cell 2c tracks and cuts out videos that have no crops yet (`RunTracking = True`, ~20 min per window).
+2. **Queries**: the parlor group's crops (`Nov17M1CropCowTeamVaca.zip`), one embedding per image. Our own parlor crops are left out.
+3. **Cosine similarity** of every parlor image with every crop of every calving cow (body thirds, also turned 180 deg). Two scores per calving cow: **TopK** (mean of the 5 highest cosines) and **Weighted** (cosine with her weighted-average fingerprint; fuller masks weigh more). Cell 5 also checks which score recognises a cow better, on calving crops where the answer is known (later half of each window against the earlier halves).
+4. **Explain**: cell 7 shows every calving cow's pool as a table of cosines against her most and least alike parlor images; cell 8 turns any `Bands.npz` into a readable table (`BandsTable.csv`).
 
-Outputs in `ReidPipelineOutputs/<Run>/CalvingPools/`: `Scores.csv` (every parlor crop x calving cow), `BestPerParlorCrop.csv` (clearest first), `Matches.jpg` (per calving cow: 4 of her crops and the 3 parlor crops that match her best).
+Outputs in `ReidPipelineOutputs/<Run>/CalvingPools/`: `Cosine.csv` (every parlor image x every calving crop), `ScoreTopK.csv`, `ScoreWeighted.csv`, `BestPerParlorImage.csv`, `Matches.jpg`, `ExplainAll.csv`, `Explain<cow>.jpg`.
 
 ### Functions used in ReidParlorCalving.ipynb
 
