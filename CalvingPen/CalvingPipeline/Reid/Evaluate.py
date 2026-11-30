@@ -33,7 +33,7 @@ def Vectors(Bands):
 def PenCow(Crops, Bands, MinCrops=5, AllTracks=False):
     """(crops, bands) of the window's cow: the track with the most usable
     crops (``Gated`` if present), or all usable crops with ``AllTracks``."""
-    Ok = Crops.Gated.to_numpy() if "Gated" in Crops else np.ones(len(Crops), bool)
+    Ok = Crops.Gated.to_numpy(dtype=bool, copy=True) if "Gated" in Crops else np.ones(len(Crops), bool)
     if "NonCow" in Crops:
         Ok &= ~Crops.NonCow.to_numpy()
     if not AllTracks and Ok.any():
@@ -131,4 +131,87 @@ def SimilarityFigure(Panels, OutPath, Title="Same cow vs different cow"):
     Fig.tight_layout()
     Fig.savefig(OutPath, dpi=150)
     plt.close(Fig)
+    return Path(OutPath)
+
+
+# ---------------------------------------------------------------- look at a match by eye
+
+def Clock(Seconds):
+    """Video time as h:mm:ss, to find the moment in the video."""
+    Seconds = int(round(float(Seconds)))
+    return f"{Seconds // 3600}:{Seconds % 3600 // 60:02d}:{Seconds % 60:02d}"
+
+
+def SampleRow(Crops, Count=6):
+    """``Count`` crops spread over time: (image path, "h:mm:ss") pairs."""
+    C = Crops.sort_values("TimeSeconds")
+    Pick = C.iloc[np.unique(np.linspace(0, len(C) - 1, min(Count, len(C))).round().astype(int))] if len(C) else C
+    return [(P, Clock(T)) for P, T in zip(Pick.FullPath, Pick.TimeSeconds)]
+
+
+def ContextFrames(VideoPath, Crops, Count=2, NativeFps=None):
+    """The whole video picture at ``Count`` crop times (spread over time), the
+    crop's box drawn when it is smaller than the picture: (picture, "h:mm:ss")
+    pairs."""
+    import cv2
+
+    from .Frames import LocalCopy
+    from .ParlorStamps import _Frames
+
+    C = Crops.sort_values("TimeSeconds")
+    if not len(C):
+        return []
+    Pick = C.iloc[np.unique(np.linspace(0, len(C) - 1, min(Count, len(C))).round().astype(int))]
+    Times = [round(float(T), 1) for T in Pick.TimeSeconds]
+    Frames = _Frames(LocalCopy(VideoPath), Times, NativeFps)
+    Out = []
+    for T, R in zip(Times, Pick.itertuples()):
+        F = Frames.get(T)
+        if F is None:
+            continue
+        F = F.copy()
+        W = F.shape[1]
+        if hasattr(R, "X1") and (R.X2 - R.X1) < W * 0.95:
+            cv2.rectangle(F, (int(R.X1), int(R.Y1)), (int(R.X2), int(R.Y2)), (0, 255, 255), max(1, W // 300))
+        Out.append((F, Clock(T)))
+    return Out
+
+
+def MatchSheet(Rows, OutPath, PerRow=6, TileSize=170):
+    """One picture to check a match by eye. ``Rows``: list of (row label,
+    list of (image path or picture, tile text)). Each row starts with its
+    label; pictures are fitted into square tiles without cropping."""
+    import textwrap
+
+    import cv2
+
+    def Fit(Image_):
+        Tile = np.full((TileSize, TileSize, 3), 30, np.uint8)
+        if Image_ is None:
+            return Tile
+        H, W = Image_.shape[:2]
+        S = TileSize / max(H, W)
+        Small = cv2.resize(Image_, (max(1, int(W * S)), max(1, int(H * S))), interpolation=cv2.INTER_AREA)
+        Y, X = (TileSize - Small.shape[0]) // 2, (TileSize - Small.shape[1]) // 2
+        Tile[Y:Y + Small.shape[0], X:X + Small.shape[1]] = Small
+        return Tile
+
+    def Text(Tile, Words, Top=True, Scale=0.42):
+        Y = 0 if Top else TileSize - 16
+        cv2.rectangle(Tile, (0, Y), (TileSize, Y + 16), (0, 0, 0), -1)
+        cv2.putText(Tile, Words, (3, Y + 12), cv2.FONT_HERSHEY_SIMPLEX, Scale, (255, 255, 255), 1)
+        return Tile
+
+    Lines = []
+    for Label, Items in Rows:
+        Head = np.full((TileSize, TileSize, 3), 45, np.uint8)
+        for N, Line in enumerate(textwrap.wrap(str(Label), 18, break_long_words=True)[:7]):
+            cv2.putText(Head, Line, (6, 22 + 20 * N), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (255, 255, 255), 1)
+        Tiles = [Head]
+        for Image_, Words_ in Items[:PerRow]:
+            Picture = cv2.imread(str(Image_)) if isinstance(Image_, (str, Path)) else Image_
+            Tiles.append(Text(Fit(Picture), Words_, Top=False))
+        Tiles += [np.full((TileSize, TileSize, 3), 30, np.uint8)] * (PerRow + 1 - len(Tiles))
+        Lines.append(np.hstack(Tiles))
+    cv2.imwrite(str(OutPath), np.vstack(Lines))
     return Path(OutPath)

@@ -191,6 +191,17 @@ The design notes that `CowN` in the file names is probably the **part number** o
 
 9. **Compare pools** (cell 10): the merge above, run once per parlor pool against the same calving crops: the parlor group's crops (`Parlor/Team`), our walking-in crops (`Parlor/Stamps`, needs one run with `ParlorSource = "Stamps"`, cells 2, 4, 6) and our stall crops (`Parlor/Stalls`). Per pool: where the cow that calved ranks among the pool's cows (`MeanRank` vs `ChanceMeanRank`), how often she is in the top 5, and `p` (random ranking, 5,000 times). Pools with 2+ crops per cow also get the parlor check (is a crop's most alike crop the same cow?). Writes `Names/PoolCompare.csv`, `Names/PoolCompareWindows.csv` and `Names/ParlorSameVsDifferent.png`.
 
+10. **Look at a match by eye** (cell 11): for one pen and day (`CheckPenDay`), one picture (`Names/Check<PenDay>.jpg`) with a row per calving window (its cow's crops and one calving video picture) and a row per candidate cow and pool (her parlor crops and the parlor picture at her time, her box drawn). The same cow has the same black-and-white patches in every row; the h:mm:ss under each picture is where to look in the video for her ear tag.
+
+### Calving-pen embed pools (`CalvingPoolMatch.ipynb`)
+
+The other direction, with the parlor group's crops only. Method only: no farm IDs and no calving list are used.
+1. **One embed pool per calving cow**: all usable crops of the largest track in every window of the same pen and day (label `Pen2Nov11` etc.), with their DINOv3 fingerprints. The crops and fingerprints of `ReidParlorCalving.ipynb` are reused; nothing is tracked or embedded again.
+2. **Queries**: the parlor group's crops (`Nov17M1CropCowTeamVaca.zip`, one per cow, farm ID from `CleanedNov17MilkingRight.xlsx`). Our own parlor crops are left out.
+3. **Best match**: each parlor crop against every calving cow's pool; score = mean of its 5 most alike crops in that pool (`CropScores`). The calving cow with the highest score is its best match; the margin is how far it is ahead of the second.
+
+Outputs in `ReidPipelineOutputs/<Run>/CalvingPools/`: `Scores.csv` (every parlor crop x calving cow), `BestPerParlorCrop.csv` (clearest first), `Matches.jpg` (per calving cow: 4 of her crops and the 3 parlor crops that match her best).
+
 ### Functions used in ReidParlorCalving.ipynb
 
 All in `CalvingPipeline/`; the full description is in each function's docstring.
@@ -235,6 +246,7 @@ All in `CalvingPipeline/`; the full description is in each function's docstring.
 | `CrossWindowReid` | `Reid/Evaluate.py` | 9 | Calving check: is each crop's most alike crop in another window the same cow? |
 | `Vectors`, `SameVsDifferent` | `Reid/Evaluate.py` | 9, 10 | Fingerprint as one vector; same-cow and different-cow similarities. |
 | `SimilarityFigure` | `Reid/Evaluate.py` | 9, 10 | Same-cow vs different-cow histograms. |
+| `SampleRow`, `ContextFrames`, `MatchSheet` | `Reid/Evaluate.py` | 11 | Crops spread over time, the whole video picture at a crop's time, and the check picture. |
 
 12 of the 15 cows that calved on Nov 11–12 are milked at least twice on Nov 17, so they can be in the pool. A dry run on simulated cows with the real report named 73 parlor cows with no errors. It has not run on video yet.
 
@@ -324,6 +336,7 @@ Folders from the first version (`Step02aTest`, `Step02bFull`, `Step02cSam2`, `St
 | Re-ID | `ReidValidation.ipynb`: track + canonical crops, 8-band fingerprints, labelling sheets, identity layer, validation v1 (see *Re-ID* above) | T4, ~1–2 h per part + labelling | ready, not run yet |
 | Farm IDs | `ReidParlorCalving.ipynb`: parlor pool named from the BoviSync parlor report, then calving-pen cows named against it (see *Real farm IDs* above) | T4, ~1 h per milking + ~20 min per calving window | ready, not run yet |
 | Farm IDs, split | `ReidParlorCalvingPart1-4.ipynb`: the same notebook with `Part = 1..4`; each runs cells 1, 2, 5, 6 for a quarter of the 12 Nov 11-12 calving videos (whole recording, 1 frame/s, YOLO26s). Then one person runs cells 3, 4, 7, 8 of the main notebook | T4: ~30-45 min per part; CPU: several hours | ready |
+| Calving pools | `CalvingPoolMatch.ipynb`: one embed pool per calving cow, queried with the parlor group's crops; best calving cow per parlor crop (see *Calving-pen embed pools* above) | CPU, minutes (reuses `ReidParlorCalving` crops and fingerprints) | ready, not run yet |
 | Privacy | `MaskPeople.ipynb`, `MaskPeoplePart1-4.ipynb`: every video on the drive with people blacked out, into `MaskedVideos/` (see *Masking people* above) | T4, ~1–2 h per 4-hour video (estimate) | ready, not run yet |
 
 ## Conventions
