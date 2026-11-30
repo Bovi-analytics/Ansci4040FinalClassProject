@@ -47,6 +47,11 @@ def LoadBands(VideoDir):
 
 
 def EmbedBands(VideoDir, Token=None, ModelId=DinoV3, BatchCrops=16, Redo=False) -> dict:
+    """Fingerprint every crop in ``VideoDir/Crops.csv`` with DINOv3 ViT-S/16:
+    8 bands per crop (whole body and its 3 thirds, each also turned 180 deg),
+    384 numbers each. Writes ``Bands.npz``; skipped when the crops and model
+    have not changed (``Redo`` forces it). ``Token``: the Hugging Face token
+    (Colab Secrets). Folders with no crops are skipped."""
     import torch
 
     VideoDir = Path(VideoDir)

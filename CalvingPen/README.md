@@ -189,6 +189,53 @@ The design notes that `CowN` in the file names is probably the **part number** o
 7. **Calving re-ID check** (cell 9, `Reid/Evaluate.py`): the positive control. Windows of the same pen and day show the same calving cow hours apart; each crop's most alike crop from another window is checked. On the Nov 11-12 + Sep 26 calving crops (14 windows, 6 cows, 698 crops): **74 % same cow vs 14 % chance**, AUC 0.73; with only the same camera's other day as competitor: Pen 2 67 % vs 38 % (96 % vs 57 % when both windows have the same crop format), Pen 3 73 % vs 48 %. The parlor crops on the same test: AUC 0.57 (walking in) and 0.66 (standing). Figure: `Names/CalvingSameVsDifferent.png` on the Drive (cell 9). So re-ID works in the 1920 x 1080 calving pens; the 352 x 240 parlor video is what fails. Caveat: same-day windows also share the day's light, which can help.
 8. **Calving pens with 2+ milkings** (`MatchCalving`): the busiest 15-min windows of the Nov 11–12 calving videos are named against the parlor pool. The score is the share of crops whose best cow calved within a day of the video (`Nov11To15Calvings.xlsx`), next to the chance level.
 
+9. **Compare pools** (cell 10): the merge above, run once per parlor pool against the same calving crops: the parlor group's crops (`Parlor/Team`), our walking-in crops (`Parlor/Stamps`, needs one run with `ParlorSource = "Stamps"`, cells 2, 4, 6) and our stall crops (`Parlor/Stalls`). Per pool: where the cow that calved ranks among the pool's cows (`MeanRank` vs `ChanceMeanRank`), how often she is in the top 5, and `p` (random ranking, 5,000 times). Pools with 2+ crops per cow also get the parlor check (is a crop's most alike crop the same cow?). Writes `Names/PoolCompare.csv`, `Names/PoolCompareWindows.csv` and `Names/ParlorSameVsDifferent.png`.
+
+### Functions used in ReidParlorCalving.ipynb
+
+All in `CalvingPipeline/`; the full description is in each function's docstring.
+
+| Function | File | Cell | What it does |
+|---|---|---|---|
+| `FindVideo`, `BoviSyncDir`, `GroupDir`, `ReidOutputRoot` | `Paths.py` | 1 | Where videos, BoviSync files and outputs are on the Shared Drive. |
+| `LocalCopy` | `Reid/Frames.py` | 3, 5 | Copies a video to the Colab disk once (reading from Drive is slow). |
+| `HeaderFps` | `Reid/Frames.py` | 3, 5 | Frame rate written in the video file. |
+| `AviActivity` | `AviFrames.py` | 3, 5 | Real (changing) frames per minute of a recording. |
+| `ReadParlorReport` | `Reid/ParlorIds.py` | 2 | BoviSync parlor report → one row per milking: cow, attach time, stall, side, session, turn. |
+| `ReadCalvings` | `Reid/ParlorIds.py` | 2 | BoviSync calving list → cow and calving date. |
+| `RecordedMinutes` | `Reid/ParlorIds.py` | 3 | Length of a parlor recording in minutes. |
+| `PartOffsets` | `Reid/ParlorIds.py` | 3 | Clock time each 8-h part of the parlor video starts (00:00, 08:00, 16:00). |
+| `SessionWindows` | `Reid/ParlorIds.py` | 3 | Where each milking falls inside a parlor video. |
+| `MilkingFrames` | `Reid/ParlorIds.py` | 3 | One picture per milking, to check the clock by eye. |
+| `TeamPool` | `Reid/ParlorStamps.py` | 4 | The parlor group's crops (zip) + their order sheet → a named parlor pool in our crop format. |
+| `ReadStamps` | `Reid/ParlorStamps.py` | 4 | The hand-timed list: the second each cow walks in; adds turn and order. |
+| `LabelStamps` | `Reid/ParlorStamps.py` | 4 | Farm ID per timed cow: the k-th cow of a turn = stall k in the report. |
+| `StampCheck` | `Reid/ParlorStamps.py` | 4 | Pictures around the first timed cows, to choose where to cut. |
+| `CropStamps` | `Reid/ParlorStamps.py` | 4 | SAM cuts out each timed cow 1, 2 and 3 s after her time (our walking-in pool). |
+| `StampSheet` | `Reid/ParlorStamps.py` | 4 | Sheet of those crops with stall and farm ID, to check by eye. |
+| `BoxCheck` | `Reid/ParlorStamps.py` | 4b | One picture per turn with the stall boxes drawn. |
+| `BoxCrops` | `Reid/ParlorStamps.py` | 4b | SAM cuts out the cow standing in each stall box 1–4 min after attach (our stall pool). |
+| `TrackAndCrop` | `Reid/Segments.py` | 4, 5 | YOLO + ByteTrack + SAM: tracks and cuts out every cow of a video (only when not using existing crops). |
+| `ImportOldCrops` | `Reid/ParlorIds.py` | 5 | Reuses the calving crops the step pipeline already made, without tracking again. |
+| `ActiveWindows` | `Reid/ParlorIds.py` | 5 | The busiest 15-min windows of a calving video. |
+| `EmbedBands` | `Reid/Bands.py` | 6 | DINOv3 fingerprint of every crop: 8 bands × 384 numbers → `Bands.npz`. |
+| `LoadBands` | `Reid/Bands.py` | 7 | Reads a folder's crops and fingerprints, rows aligned. |
+| `LoadMany` | `Reid/ParlorIds.py` | 7, 10 | Several folders' crops and fingerprints as one table, with unique track numbers. |
+| `CalibrateBoxes` | `Reid/ParlorStamps.py` | 7 | Which stall each box is, voted by the parlor group's crops of the same turns. |
+| `NameBoxCrops` | `Reid/ParlorStamps.py` | 7 | Farm ID per stall crop: the report's cow of that turn and stall. |
+| `NameParlor` | `Reid/ParlorIds.py` | 7 | With 2+ milkings: names parlor tracks by finding the same cow in each milking. |
+| `CowSheets` | `Reid/ParlorIds.py` | 7 | One picture per named cow, one row per milking, to check by eye. |
+| `PenAreaFor` | `Reid/PenArea.py` | 8–10 | Pen outline of a calving camera; cows outside it (next pens) are dropped. |
+| `LoadVideo` | `Reid/Validate.py` | 8–10 | A calving folder's usable crops and fingerprints. |
+| `CropScores` | `Reid/Identity.py` | 8, 10 | Each crop vs each pool cow: mean of her 5 most alike crops (or fewer if she has fewer). |
+| `HubStats` | `Reid/ParlorIds.py` | 8 | Each parlor cow's average score over all calving crops (the hub correction). |
+| `MatchCalving` | `Reid/ParlorIds.py` | 8 | **The merge**: ranks the parlor cows for each calving track; where the calved cow lands. |
+| `RankCalvedCows` | `Reid/ParlorIds.py` | 8 | The merge when there is no named pool: scores only the cows that calved. |
+| `PenCow`, `PenDay` | `Reid/Evaluate.py` | 9 | The window's cow (largest track) and its pen + day label. |
+| `CrossWindowReid` | `Reid/Evaluate.py` | 9 | Calving check: is each crop's most alike crop in another window the same cow? |
+| `Vectors`, `SameVsDifferent` | `Reid/Evaluate.py` | 9, 10 | Fingerprint as one vector; same-cow and different-cow similarities. |
+| `SimilarityFigure` | `Reid/Evaluate.py` | 9, 10 | Same-cow vs different-cow histograms. |
+
 12 of the 15 cows that calved on Nov 11–12 are milked at least twice on Nov 17, so they can be in the pool. A dry run on simulated cows with the real report named 73 parlor cows with no errors. It has not run on video yet.
 
 ## Masking people (privacy)

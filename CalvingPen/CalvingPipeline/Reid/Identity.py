@@ -66,6 +66,8 @@ def GateCrops(Crops, GateArea=20000, MaxNeighbourIos=0.10, AreaOver=1.5, MaxColo
 
 
 def Parts3(Bands):
+    """The 3 body-third bands of each crop as one vector, as filmed and turned
+    180 deg (a cow can face either way): two arrays [n, 3 * 384]."""
     N = len(Bands)
     return (np.ascontiguousarray(Bands[:, P3, :].reshape(N, -1)),
             np.ascontiguousarray(Bands[:, P3R, :].reshape(N, -1)))

@@ -79,6 +79,12 @@ def TrackAndCrop(VideoPath, OutputDir, TargetFps=5, EverySeconds=15, StartSecond
                  DetModel="yolo26n.pt", ImageSize=1024, Confidence=0.25, TrackBufferSeconds=10,
                  SegModel="sam2.1_s.pt", NativeFps=None, NightSaturation=15, FlushSeconds=60, MaxHoldSeconds=5.0,
                  Redo=False) -> dict:
+    """Track and cut out every cow of a video (or of ``StartSeconds`` to
+    ``EndSeconds``): YOLO finds cows at ``TargetFps``, ByteTrack follows them,
+    and every ``EverySeconds`` SAM 2.1 masks each tracked cow and saves her
+    canonical crop (upright, grey background, 224 x 224). Writes Crops/,
+    Crops.csv, Tracks.csv, FirstFrame.jpg and Run.json; skipped when done with
+    the same settings (``Redo`` forces it)."""
     from ultralytics import SAM, YOLO
 
     OutputDir = Path(OutputDir)
