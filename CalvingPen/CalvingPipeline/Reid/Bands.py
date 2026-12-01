@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from PIL import Image
+from PIL import Image, ImageOps
 
 from ..Embed import DinoV3, LoadEmbedder
 
@@ -28,16 +28,36 @@ def SliceBands(Image_):
     return [Image.fromarray(P).resize((224, 224), Image.BILINEAR) for P in Parts]
 
 
+Looks = {"Grey": None, "GreyLowRes": 100}   # look name -> longest side (px) the crop is shrunk to first, None = keep
+
+
+def ApplyLook(Image_, Look=None):
+    """The crop as another camera would show it. "Grey": greyscale, contrast
+    stretched (colour and lighting of the camera no longer count). "GreyLowRes":
+    first shrunk to 100 px on its longest side and blown back up (the detail of
+    a cow in the 352 x 240 parlor video), then the same as "Grey"."""
+    if not Look:
+        return Image_
+    LongSide = Looks[Look]
+    if LongSide:
+        W, H = Image_.size
+        Scale = LongSide / max(W, H)
+        if Scale < 1:
+            Image_ = Image_.resize((max(1, round(W * Scale)), max(1, round(H * Scale))), Image.BOX).resize((W, H), Image.BICUBIC)
+    return ImageOps.autocontrast(ImageOps.grayscale(Image_), cutoff=1).convert("RGB")
+
+
 def _CropsMd5(VideoDir) -> str:
     return hashlib.md5((Path(VideoDir) / "Crops.csv").read_bytes()).hexdigest()
 
 
-def LoadBands(VideoDir):
+def LoadBands(VideoDir, Name="Bands.npz"):
     """``(Crops table, Bands [n, 8, 384] float32, per band L2-normalised)``,
-    rows aligned."""
+    rows aligned. ``Name``: another fingerprint file of the folder, e.g.
+    ``BandsGreyLowRes.npz``."""
     VideoDir = Path(VideoDir)
     Crops = pd.read_csv(VideoDir / "Crops.csv")
-    Data = np.load(VideoDir / "Bands.npz", allow_pickle=False)
+    Data = np.load(VideoDir / Name, allow_pickle=False)
     Index = {P: I for I, P in enumerate(Data["CropPath"].tolist())}
     Keep = Crops.CropPath.map(Index)
     Crops = Crops[Keep.notna()].reset_index(drop=True)
@@ -46,20 +66,23 @@ def LoadBands(VideoDir):
     return Crops, Bands
 
 
-def EmbedBands(VideoDir, Token=None, ModelId=DinoV3, BatchCrops=16, Redo=False) -> dict:
+def EmbedBands(VideoDir, Token=None, ModelId=DinoV3, BatchCrops=16, Redo=False, Look=None) -> dict:
     """Fingerprint every crop in ``VideoDir/Crops.csv`` with DINOv3 ViT-S/16:
     8 bands per crop (whole body and its 3 thirds, each also turned 180 deg),
     384 numbers each. Writes ``Bands.npz``; skipped when the crops and model
     have not changed (``Redo`` forces it). ``Token``: the Hugging Face token
-    (Colab Secrets). Folders with no crops are skipped."""
+    (Colab Secrets). Folders with no crops are skipped. ``Look`` ("Grey",
+    "GreyLowRes"): each crop is first changed by ``ApplyLook`` and the result
+    goes to ``Bands<Look>.npz`` instead (``Bands.npz`` is left as it is)."""
     import torch
 
     VideoDir = Path(VideoDir)
-    OutPath = VideoDir / "Bands.npz"
+    OutPath = VideoDir / (f"Bands{Look}.npz" if Look else "Bands.npz")
     Md5 = _CropsMd5(VideoDir)
     if OutPath.exists() and not Redo:
         Old = np.load(OutPath, allow_pickle=False)
-        if "CropsMd5" in Old and str(Old["CropsMd5"]) == Md5 and str(Old["ModelId"]) == ModelId:
+        if "CropsMd5" in Old and str(Old["CropsMd5"]) == Md5 and str(Old["ModelId"]) == ModelId \
+                and str(Old["Look"] if "Look" in Old else "") == (Look or ""):
             print(f"{VideoDir.name}: bands up to date ({len(Old['CropPath'])} crops)")
             return {"Crops": int(len(Old["CropPath"])), "Skipped": True}
     Crops = pd.read_csv(VideoDir / "Crops.csv")
@@ -75,7 +98,7 @@ def EmbedBands(VideoDir, Token=None, ModelId=DinoV3, BatchCrops=16, Redo=False) 
         Batch, Names = [], []
         for P in Crops.CropPath.iloc[Start:Start + BatchCrops]:
             try:
-                Img = Image.open(VideoDir / P).convert("RGB")
+                Img = ApplyLook(Image.open(VideoDir / P).convert("RGB"), Look)
             except (OSError, FileNotFoundError):
                 continue
             Batch += SliceBands(Img) + SliceBands(Img.rotate(180))
@@ -95,6 +118,7 @@ def EmbedBands(VideoDir, Token=None, ModelId=DinoV3, BatchCrops=16, Redo=False) 
         print(f"{VideoDir.name}: none of the crop images could be read, skipped")
         return {"Crops": 0, "Skipped": True}
     Bands = np.concatenate(Vectors).astype(np.float16)
-    np.savez_compressed(OutPath, CropPath=np.array(Paths), Bands=Bands, CropsMd5=np.array(Md5), ModelId=np.array(Used))
+    np.savez_compressed(OutPath, CropPath=np.array(Paths), Bands=Bands, CropsMd5=np.array(Md5), ModelId=np.array(Used),
+                        Look=np.array(Look or ""))
     print(f"{VideoDir.name}: {Bands.shape} in {(time.time() - Started) / 60:.1f} min -> {OutPath.name}")
     return {"Crops": len(Paths), "Skipped": False}
