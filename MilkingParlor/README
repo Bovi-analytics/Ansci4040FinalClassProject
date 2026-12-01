@@ -43,7 +43,7 @@ After testing the manual approach, frame sampling was automated.
 - `range(280, 290)` — sampled every whole second from 280 through 289.
 - `range(290, 320)` — sampled every whole second from 290 through 319.
 
-Instead of manually selecting every frame, the code extracted frames throughout these time ranges and ran SAM within the selected ROI.
+Instead of manually selecting every frame, the model extracted frames throughout these time ranges and ran SAM within the selected ROI.
 
 ### 3. Selecting the best frames from automated output
 
@@ -67,26 +67,8 @@ This allowed the pipeline to automatically extract and segment frames throughout
 
 The milking-parlor videos provide images of cows as they pass through the parlor, potentially capturing different angles and coat patterns over time. By segmenting cows from the background and converting their images into embeddings, we can build a collection of visual fingerprints for individual cows.
 
-These fingerprints can eventually be compared across videos to recognize cows without relying exclusively on ear tags. The milking-parlor and calving-pen pipelines can contribute to a shared candidate pool, allowing a cow identified in one setting to potentially be recognized in the other.
+These fingerprints can eventually be compared across videos to recognize cows without relying exclusively on ear tags. The milking-parlor and calving-pen pipelines can contribute to a shared candidate pool, allowing a cow identified in one setting to potentially be recognized in the other. 
 
-## Current status
-
-- [x] Inspect video frames
-- [x] Select an ROI around the cow
-- [x] Manually select initial timestamps
-- [x] Test SAM segmentation using manually selected frames
-- [x] Automate sampling across selected time ranges
-- [x] Review SAM outputs and select good timestamps
-- [x] Crop and mask cows from frames
-- [x] Save segmented images to `cow_image_pool`
-- [x] Assign cow identity labels to images
-- [x] Generate embeddings for each cropped cow image
-- [x] Store associated video path, timestamp, and cow ID
-- [x] Build `embedding_pool`
-- [ ] Implement cow re-identification against the pool
-- [ ] Evaluate recognition accuracy and unknown-cow rejection
-
-The models are being used as downloaded; they have not been trained specifically on our cows. 
 
 ```mermaid
 flowchart TD
