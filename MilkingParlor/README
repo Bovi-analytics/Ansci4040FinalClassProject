@@ -87,3 +87,51 @@ These fingerprints can eventually be compared across videos to recognize cows wi
 - [ ] Evaluate recognition accuracy and unknown-cow rejection
 
 The models are being used as downloaded; they have not been trained specifically on our cows. 
+
+```mermaid
+flowchart TD
+    subgraph P1["PART I: COW IMAGE EXTRACTION"]
+        direction TB
+        A1["<b>Original Milking Parlor Video</b><br/>EntryParlor17Nov.avi"]
+        A2["<b>Frame Extraction & ROI Definition</b><br/>OpenCV · [240, 60, 300, 190]"]
+        A3["<b>SAM Segmentation & Visual Inspection</b><br/>SAM-B · Segmentation masks"]
+        A4["<b>Manual Timestamp Selection</b><br/>TimeSecond.xlsx → selected_times"]
+        A5["<b>Selected Frame Segmentation & Cropping</b><br/>Background removal · Individual cow images"]
+        A6["<b>Build Cow Image Pool</b><br/>cow_image_pool"]
+        A7["<b>Export ZIP File</b><br/>Nov17M1CropCowTeamVaca.zip"]
+        A1 --> A2 --> A3 --> A4 --> A5 --> A6 --> A7
+    end
+
+    subgraph P2["PART II: EMBEDDING GENERATION"]
+        direction TB
+        B1["<b>Import & Extract ZIP File</b><br/>/content/parlor_crops"]
+        B2["<b>Image Preprocessing</b><br/>RGB → Resize → Tensor → Normalize"]
+        B3["<b>DINOv3 Feature Extraction</b><br/>ViT-L/16 · Batch size = 8"]
+        B4["<b>Generate Embedding Matrix</b><br/>113 images × 1,024 features"]
+        B5["<b>Build Embedding Pool</b><br/>Embeddings + Image filenames + Model ID"]
+        B6["<b>Save & Verify NPZ File</b><br/>parlor_embedding_pool.npz"]
+        B1 --> B2 --> B3 --> B4 --> B5 --> B6
+    end
+
+    subgraph P3["PART III: DOWNSTREAM ANALYSIS"]
+        direction TB
+        C1["<b>Cow Order & BoviSync Matching</b><br/>Timestamp → CowOrder → Cow ID"]
+        C2["<b>Compare Embedding Pools</b><br/>Milking parlor vs. Calving pen"]
+        C3["<b>Similarity Calculation</b><br/>Cosine similarity"]
+        C4["<b>Individual Cow Identification</b><br/>Potential matches & validation"]
+        C1 --> C2 --> C3 --> C4
+    end
+
+    P1 --> P2 --> P3
+
+    classDef part1 fill:#eaf2ff,stroke:#b9cdee,color:#1a1a1a
+    classDef part2 fill:#eaf5ec,stroke:#bcd6c1,color:#1a1a1a
+    classDef part3 fill:#efedfa,stroke:#cac6e6,color:#1a1a1a
+    class A1,A2,A3,A4,A5,A6,A7 part1
+    class B1,B2,B3,B4,B5,B6 part2
+    class C1,C2,C3,C4 part3
+
+    style P1 fill:#fafafa,stroke:#ddd
+    style P2 fill:#fafafa,stroke:#ddd
+    style P3 fill:#fafafa,stroke:#ddd
+```
