@@ -288,6 +288,57 @@ def TeamPool(ZipPath, OrderPath, OutputDir, FrameSize=(240, 352), MinPixels=200)
     return Table
 
 
+def TeamMultiPool(CropDir, CatalogPath, OutputDir, FrameSize=(240, 352), MinPixels=200) -> pd.DataFrame:
+    """The parlor group's crops with several images per cow (``CropDir``:
+    ``Nov17M1CowCropMulti``, masked crops on black, ``crop_<second>s_<EART>.png``;
+    ``CatalogPath``: ``crop_mapping_catalog.xlsx`` with CowOrder,
+    TargetCenterSecond, ActualFrameSecond, EART, Filename). ``TrackId`` =
+    CowOrder, so all images of one cow walking in form one track. Same
+    canonical form as ``TeamPool``. Writes Crops/, Crops.csv, Tracks.csv,
+    Stamps.csv (CowId per CowOrder, empty for UNKNOWN), FirstFrame.jpg and
+    Run.json; skipped when done for the same catalog."""
+    from PIL import Image
+
+    CropDir, OutputDir = Path(CropDir), Path(OutputDir)
+    Catalog = pd.read_excel(CatalogPath) if str(CatalogPath).lower().endswith((".xlsx", ".xls")) else pd.read_csv(CatalogPath)
+    Stamp = {"Source": str(CropDir), "Catalog": str(CatalogPath), "Rows": len(Catalog)}
+    RunPath = OutputDir / "Run.json"
+    if RunPath.exists() and (OutputDir / "Crops.csv").exists():
+        Old = json.loads(RunPath.read_text())
+        if all(Old.get(K) == V for K, V in Stamp.items()):
+            print(f"{OutputDir.name}: already made ({Old.get('Crops')} crops)")
+            return pd.read_csv(OutputDir / "Crops.csv")
+    (OutputDir / "Crops").mkdir(parents=True, exist_ok=True)
+    Crops = []
+    for R in Catalog.itertuples():
+        Image_ = cv2.imread(str(CropDir / str(R.Filename)))
+        if Image_ is None:
+            continue
+        Mask = Image_.max(axis=2) > 12                       # the cow; the rest is black
+        Crop, CropMask = CanonicalCrop(Image.fromarray(cv2.cvtColor(Image_, cv2.COLOR_BGR2RGB)), Mask, ReturnMask=True,
+                                       MinPixels=MinPixels)
+        if Crop is None:
+            continue
+        N, T = int(R.CowOrder), float(R.ActualFrameSecond)
+        CropPath = Path("Crops") / f"Track{N:05d}" / f"T{int(round(T * 10)):07d}.jpg"
+        (OutputDir / CropPath).parent.mkdir(parents=True, exist_ok=True)
+        Crop.save(OutputDir / CropPath, quality=95)
+        H, W = Mask.shape
+        Crops.append([N, 0, T, CropPath.as_posix(), 0.0, 0.0, float(W), float(H), 1.0, int(Mask.sum()), 0.0,
+                      round(Elongation(Mask), 3), round(W / max(H, 1), 3), round(ColouredFraction(Crop, CropMask), 4),
+                      40.0, False])
+    Table = pd.DataFrame(Crops, columns=CropColumns)
+    Table.to_csv(OutputDir / "Crops.csv", index=False)
+    Table[["Tick", "TimeSeconds", "TrackId", "X1", "Y1", "X2", "Y2", "Confidence"]].to_csv(OutputDir / "Tracks.csv", index=False)
+    Cows = Catalog.groupby("CowOrder").agg(TimeSeconds=("TargetCenterSecond", "first"), EART=("EART", "first")).reset_index()
+    pd.DataFrame({"StampId": Cows.CowOrder.astype(int), "TimeSeconds": Cows.TimeSeconds, "Order": Cows.CowOrder.astype(int),
+                  "CowId": pd.to_numeric(Cows.EART, errors="coerce").astype("Int64")}).to_csv(OutputDir / "Stamps.csv", index=False)
+    cv2.imwrite(str(OutputDir / "FirstFrame.jpg"), np.zeros((*FrameSize, 3), np.uint8))
+    RunPath.write_text(json.dumps({**Stamp, "Crops": len(Table), "Cows": int(Table.TrackId.nunique())}, indent=1))
+    print(f"{OutputDir.name}: {len(Table)} crops of {Table.TrackId.nunique()} cows ({len(Catalog)} in the catalog)")
+    return Table
+
+
 # ---------------------------------------------------------------- cows standing in the stalls nearest the camera
 
 def BoxCrops(VideoPath, Report, Session, Boxes, OutputDir, OffsetMinutes, AfterAttach=(1.0, 2.0, 3.0, 4.0),

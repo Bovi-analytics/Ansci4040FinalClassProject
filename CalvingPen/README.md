@@ -197,11 +197,11 @@ The design notes that `CowN` in the file names is probably the **part number** o
 
 The other direction, with the parlor group's crops only. Method only: no farm IDs and no calving list are used.
 1. **One embed pool per calving cow**: one calving window = one cow (its largest track); windows are never mixed. The pools are built by `CalvingEmbedPools.ipynb`: the team's YOLO + SAM crops (`Step04bCropFull`, e.g. Oct 29, Sep 26) are fingerprinted, videos with no crops yet are tracked first (`RunTracking = True`, ~20 min per window); `EmbedPools.csv` lists every pool. This notebook only matches and uses every pool in `Calving/`.
-2. **Queries**: the parlor group's crops (`Nov17M1CropCowTeamVaca.zip`), one embedding per image. Our own parlor crops are left out.
+2. **Queries**: the parlor group's crops only, one embedding per image: `Nov17M1CowCropMulti` (5 images per cow walking in, 0.5 s apart, `crop_mapping_catalog.xlsx`; `ParlorSource = "Multi"`, default, `ParlorStamps.TeamMultiPool`) or their one-per-cow zip (`"Single"`). Their images get our DINOv3 bands; their own `shared_embedding_pool.npz` is DINOv2 (one vector per image), so it cannot be compared with the calving pools. A parlor cow's score is the mean over her images. Our own parlor crops are left out.
 3. **Cosine similarity** of every parlor image with every crop of every calving cow (body thirds, also turned 180 deg). Two scores per calving cow: **TopK** (mean of the 5 highest cosines) and **Weighted** (cosine with her weighted-average fingerprint; fuller masks weigh more). Cell 5 also checks which score recognises a cow better, on calving crops where the answer is known (later half of each window against the earlier halves).
 4. **Explain**: cell 7 shows every calving cow's pool as a table of cosines against her most and least alike parlor images; cell 8 turns any `Bands.npz` into a readable table (`BandsTable.csv`).
 
-Outputs in `ReidPipelineOutputs/<Run>/CalvingPools/`: `Cosine.csv` (every parlor image x every calving crop), `ScoreTopK.csv`, `ScoreWeighted.csv`, `BestPerParlorImage.csv`, `Matches.jpg`, `ExplainAll.csv`, `Explain<cow>.jpg`.
+Outputs in `ReidPipelineOutputs/<Run>/CalvingPools/`: `Cosine.csv` (every parlor image x every calving crop), `ScoreTopK.csv`, `ScoreWeighted.csv`, `BestPerParlorCow.csv`, `Matches.jpg`, `ExplainAll.csv`, `Explain<cow>.jpg`.
 
 ### Functions used in ReidParlorCalving.ipynb
 
