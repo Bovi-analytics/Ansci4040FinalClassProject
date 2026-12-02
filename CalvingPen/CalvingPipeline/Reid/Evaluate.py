@@ -82,11 +82,12 @@ def CrossWindowReid(Items) -> tuple:
                      "CropChance": round(float((SameCow.sum(1) / Other.sum(1))[Sel & Has].mean()), 2) if (Sel & Has).any() else None})
     Table = pd.DataFrame(Rows)
     Same, Diff = S[SameCow], S[DiffCow]
-    Auc = float(np.mean(Same[:, None] > Diff[None, :])) if len(Same) and len(Diff) else float("nan")
-    if len(Same) > 20000 or len(Diff) > 20000:          # AUC on a sample (fast)
+    if len(Same) > 20000 or len(Diff) > 20000:          # AUC on a sample (the full table would not fit in memory)
         Rng = np.random.default_rng(0)
         A, B = Rng.choice(Same, 20000), Rng.choice(Diff, 20000)
         Auc = float(np.mean(A[:, None] > B[None, :2000]))
+    else:
+        Auc = float(np.mean(Same[:, None] > Diff[None, :])) if len(Same) and len(Diff) else float("nan")
     Summary = {"Windows": len(Items), "Cows": len(set(G for _, G, _ in Items)), "CropsTested": int(Has.sum()),
                "NearestCropSameCow": round(float(Hit[Has].mean()), 3), "Chance": round(float(Chance.mean()), 3),
                "NearestWindowSameCow": f"{int(Table.SameCow.fillna(False).sum())} of {int(Table.SameCow.notna().sum())}",
